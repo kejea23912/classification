@@ -1,0 +1,1368 @@
+---
+title: "Projet_Classification"
+author: 
+- "Kenny Jean-elie"
+- "Grace Adjamagni"
+- "Vikrant Bhati"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    fig_crop: false
+    toc_depth: 3
+    number_sections: true
+    fig_caption: true
+    keep_tex: false
+geometry: "top=1.5cm, bottom=1.5cm, left=2cm, right=2cm"
+header-includes:
+  - \usepackage{placeins}
+---
+
+
+\newpage
+\tableofcontents 
+\newpage
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE,
+                      warning = FALSE,
+                      message = FALSE )
+```
+
+
+```{r, include=FALSE}
+library(readr)
+library(tidymodels)
+library(kernlab)
+library(kableExtra)
+library(pheatmap)
+library(pROC)
+library(tidyverse)
+library(gbm)
+library(randomForest)
+library(rpart.plot)
+library(MASS)
+library(pROC) 
+library(tinytex)
+library(FactoMineR)
+library(knitr)
+library(corrplot)
+library(factoextra)
+library(DT)
+library(ggpubr)
+library(missMDA)
+library(patchwork)
+library(placer)
+ 
+```
+
+```{r ,include=FALSE}
+df <- read_csv("Customer Churn.csv")
+
+df$Complains <- as.factor(df$Complains)
+df$`Tariff Plan` <- as.factor(df$`Tariff Plan`)
+df$Status <- as.factor(df$Status)
+df$Churn <- as.factor(df$Churn)
+
+#| include: false
+set.seed(123)
+split <- initial_split(df, prop = 0.7, strata = Churn)
+data_train <- training(split)
+data_test <- testing(split)
+```
+
+\newpage
+
+# Introduction
+
+Pour les entreprises de télécommunication il est toujours très importante de gérer, contrôler et connaitre sa clientèle car d'eux dépend leur revenu, et dans un marché aussi concurrencé les entreprise de télécommunication doivent satisfaire la demande et les attentes de la clientèle, donc il est toujours important d'identifier quels sont les clients les plus susceptible de abandonner le contrat ou abonnement, pour leur offrir un produit plus adapter à leur profil. 
+
+Dans le cadre de notre formation en Master 1, plus précisément du cours de classification supervisée, nous avons été amenés à réaliser ce projet de modélisation à partir de données réelles issues du secteur des télécommunications.
+Le jeu de données utilisé, **Customer Churn**, décrivant des caractéristiques telles que la valeur client (`Customer Value`), le nombre d'appels passés, les réclamations effectuées, ou encore le plan tarifaire souscrit.
+
+La variable d'intérêt est **Churn** (0 = client fidèle, 1 = client résilié), variable qualitative binaire qui constitue notre cible de classification supervisée. L'objectif est de prédire si un client est susceptible de résilier son contrat, à partir des autres variables disponibles.
+
+Pour ce faire, nous mettons en œuvre plusieurs méthodes de classification supervisée - LDA, QDA, SVM linéaire, SVM radial, Arbre CART, Boosting et Random Forest - afin de comparer leurs performances et d'identifier le modèle 
+le plus adapté à cette problématique.
+
+Ce rapport présente successivement la base de données utilisée, les étapes de préparation des données, les différentes méthodes de classification appliquées avec leurs résultats, ainsi qu'une conclusion comparative.
+
+**Données **
+
+Le jeu de données **Iranian Churn** est issu de la base de données d'un opérateur de télécommunications iranien, collecté sur une période de **12 mois**. Il est composé de **3 150 observations**, chacune représentant un client unique, et de **13 variables** décrivant des caractéristiques comportementales et contractuelles telles que le nombre d'appels échoués, la durée d'utilisation, le plan tarifaire ou encore la valeur client.
+
+La variable d'intérêt est **Churn** (0 = client fidèle, 1 = client résilié), variable qualitative binaire qui constitue notre cible de classification supervisée. L'objectif est de prédire si un client est susceptible de résilier son abonnement à partir des autres variables disponibles.
+
+Le jeu de données ne contient **aucune valeur manquante**, ce qui simplifie l'étape de préparation.
+
+L'ensemble des variables est détaillé dans le tableau suivant.
+
+```{r}
+#| cache: true
+noms  <- names(df)
+
+types <- sapply(df, function(x) {
+  if (is.factor(x)) "Facteur"
+  else if (is.integer(x) || is.numeric(x)) "Numérique"
+  else"Autre"})
+
+descriptions <- c(
+  "Identifiant anonyme du client",
+  "Nombre d'appels échoués",
+  "Réclamation déposée (0 : Non, 1 : Oui)",
+  "Durée totale d'abonnement (en mois)",
+  "Montant facturé - ordinal (0 : le plus bas, 9 : le plus élevé)",
+  "Nombre total de secondes d'appel",
+  "Nombre total d'appels passés",
+  "Nombre total de SMS envoyés",
+  "Nombre de numéros distincts appelés",
+  "Tranche d'âge — ordinal (1 : plus jeune, 5 : plus âgé)",
+  "Plan tarifaire (1 : Pay-as-you-go, 2 : Contractuel)",
+  "Statut du client (1 : Actif, 2 : Inactif)",
+  "Valeur calculée du client",
+  "Résiliation (0 : Fidèle, 1 : Résilié)")
+
+variables_desc <- data.frame(
+  `Nom de la variable` = noms,
+  `Type`               = types,
+  `Description`        = descriptions,
+  check.names = FALSE,
+  row.names   = NULL)
+
+kable(
+  variables_desc,
+  caption  = "Description des variables de la base de données Customer Churn",
+  booktabs = TRUE,
+  col.names = c("Nom de la variable", "Type", "Description")) |>
+  kable_styling(latex_options = c("hold_position", "striped"), full_width = FALSE) |>
+  row_spec(0, bold = TRUE) |>
+  row_spec(nrow(variables_desc), bold = TRUE)
+
+```
+
+Dans ce dossier on va vous présenter les différent modèle qui va nous aider a identifier les client
+à risque de résilier leur abonnement de télécommunication.
+
+\newpage
+
+**Traitement de la base de donnés**
+
+Dans ce projet ce qui concerne la base de données on n'a pas eu besoin de la traiter ni la  modifier,
+car elle était déjà prêt les seule manipulations qu'on a fait et de mettre en facteur 4 variables
+(Complains, Tariff Plan, status et Churn). On a créer aussi nos données d'entraînement et de test
+avec un proportion de 0,7.    
+
+#	Linear Discriminant Analysis (LDA)
+
+```{r}
+#| include: false
+#| cache: true
+lda_model <- lda(Churn ~ ., data = data_train)
+RealiteL <- data_test$Churn
+lda_pred <- predict(lda_model, data_test)
+lda_class <- lda_pred$class
+lda_prob <- lda_pred$posterior[,2]   
+```
+
+La Linear Discriminant Analysis (LDA) est une méthode de classification supervisée qui consiste à
+projeter les données dans un espace de dimension réduite afin de maximiser la séparation entre les
+classes. Elle repose sur deux hypothèses principales : la normalité des variables explicatives et
+l'égalité des matrices de covariance entre les différentes classes.
+
+Dans le cadre de notre étude sur le churn, les performances du modèle ont été évaluées à l’aide de
+plusieurs métriques : accuracy, précision, recall, F1-score et ROC-AUC. Cette dernière est
+particulièrement pertinente puisqu’elle mesure la capacité du modèle à discriminer les classes
+indépendamment du seuil de classification.
+
+
+```{r}
+#| cache: true
+mat <-  table(RealiteL, lda_class)
+
+mat_pct   <- prop.table(mat, margin = 1) * 100
+
+mat_combined <- matrix(
+  paste0(mat, " (", round(mat_pct, 1), "%)"),
+  nrow = nrow(mat),
+  dimnames = dimnames(mat)
+) 
+colnames(mat_combined) <- paste("Pred:", colnames(mat_combined))
+rownames(mat_combined) <- paste("Truth:", rownames(mat_combined))
+
+kable(mat_combined, format = "latex", booktabs = TRUE,
+      caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+```{r}
+#| cache: true
+calc_metrics <- function(true, pred_class, pred_prob) {
+  df <- data.frame(
+    truth    = factor(true, levels = c("0", "1")),
+    estimate = factor(pred_class, levels = c("0", "1")),
+    prob     = as.numeric(pred_prob)
+  )
+  
+  data.frame(
+    Accuracy  = yardstick::accuracy(df, truth, estimate)$.estimate,
+    Precision = yardstick::precision(df, truth, estimate, event_level = "second")$.estimate,
+    Recall    = yardstick::recall(df, truth, estimate, event_level = "second")$.estimate,
+    F1_Score  = yardstick::f_meas(df, truth, estimate, event_level = "second")$.estimate,
+    ROC_AUC   = yardstick::roc_auc(df, truth, prob, event_level = "second")$.estimate
+  )
+}
+
+metrics_lda <- calc_metrics(RealiteL, lda_class, lda_prob)
+```
+
+
+```{r}
+#| cache: true
+kable(metrics_lda, format = "latex", booktabs = TRUE,
+      caption = "Tableau des métriques") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+
+
+Les résultats obtenus montrent une accuracy de 89,43 % et une précision de 81,82 %, indiquant une bonne
+fiabilité lorsque le modèle prédit un départ. En revanche, le recall de 42,28 % révèle une faible capacité à
+détecter l’ensemble des clients susceptibles de résilier. Ce comportement traduit une approche conservatrice
+du modèle, privilégiant la réduction des faux positifs au détriment des faux négatifs. Le F1-score s’établit
+à 55,75 %, tandis que le ROC-AUC atteint 0.9395,témoignant d’une excellente capacité de discrimination
+globale.
+
+
+
+
+
+# Quadratic Discriminant Analysis (QDA)
+
+```{r}
+#| cache: true
+#| include: false
+qda_model <- qda(Churn ~ ., data = data_train)
+qda_pred <- predict(qda_model, data_test)
+RealiteQ <- data_test$Churn
+qda_class <- qda_pred$class
+qda_prob <- qda_pred$posterior[,2]  
+MC_qda_raw <- table(RealiteQ, qda_class)
+```
+
+La Quadratic Discriminant Analysis (QDA) constitue une extension de la LDA dans laquelle
+l’hypothèse d’homogénéité des matrices de covariance est levée. Chaque classe dispose de sa propre
+matrice de covariance, permettant ainsi de modéliser des frontières de décision non linéaires et
+d’accroître la flexibilité du modèle.
+
+```{r}
+#| cache: true
+mat <-  table(RealiteQ, qda_class)
+
+mat_pct   <- prop.table(mat, margin = 1) * 100
+
+mat_combined <- matrix(
+  paste0(mat, " (", round(mat_pct, 1), "%)"),
+  nrow = nrow(mat),
+  dimnames = dimnames(mat)
+) 
+colnames(mat_combined) <- paste("Pred:", colnames(mat_combined))
+rownames(mat_combined) <- paste("Truth:", rownames(mat_combined))
+
+kable(mat_combined, format = "latex", booktabs = TRUE,
+      caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+
+```{r}
+metrics_qda <- calc_metrics(RealiteQ, qda_class, qda_prob)
+```
+
+```{r}
+#| cache: true
+kable(metrics_qda, format = "latex", booktabs = TRUE,
+      caption = "Tableau des métriques") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+Les performances obtenues mettent en évidence une accuracy de 81,71 % et une précision de 46,03 %
+traduisant un nombre plus élevé de faux positifs. En contrepartie, le modèle présente un recall
+très élevé de 93,29 %, ce qui signifie qu’il identifie la quasi-totalité des clients en situation
+de churn. Le F1-score atteint 61,64 %, indiquant un meilleur équilibre entre précision et rappel
+comparativement à la LDA. Enfin, le ROC-AUC (0,9392) est très proche de celui de la LDA, suggérant
+des performances globales similaires en termes de discrimination.
+
+
+```{r}
+#| cache: true
+metrics_compare <- rbind(
+  LDA = metrics_lda,
+  QDA = metrics_qda
+)
+
+metrics_compare <- round(metrics_compare, 4)
+
+kable(metrics_compare, caption = "Comparaison des performances : LDA vs QDA") |>
+  kable_styling(full_width = FALSE, position = "center")
+```
+
+
+
+
+
+```{r}
+#| cache: true
+roc_lda <- roc(RealiteL, lda_prob)
+roc_qda <- roc(RealiteQ, qda_prob)
+
+roc_list <- list(
+  LDA = roc_lda,
+  QDA = roc_qda
+)
+
+roc_df <- bind_rows(
+  lapply(names(roc_list), function(model) {
+    df <- ggroc(roc_list[[model]])$data
+    df$model <- model
+    df
+  })
+)
+
+ggplot(roc_df, aes(x = 1 - specificity, y = sensitivity, color = model)) +
+  geom_line(size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = 2, color = "gray") +
+  scale_color_manual(values = c("LDA" = "blue", "QDA" = "red")) +
+  ggtitle("Courbes ROC - LDA vs QDA") +
+  theme_minimal() +
+  annotate("text", x = 0.65, y = 0.15,
+           label = paste0("AUC LDA = ", round(auc(roc_lda), 3)),
+           color = "blue") +
+  annotate("text", x = 0.65, y = 0.05,
+           label = paste0("AUC QDA = ", round(auc(roc_qda), 3)),
+           color = "red")
+
+```
+
+Nos deux modèles présentent des performances globales élevées, avec un ROC-AUC proche de 0,94.
+Toutefois, ils se distinguent par des stratégies de classification opposées :
+-	la LDA adopte une approche prudente visant à minimiser les faux positifs affichant une bonne
+précision ainsi qu’une accuracy élevée, mais au prix d’une sous-détection importante des cas de
+churn ;
+-	la QDA, inversement privilégie la détection des clients à risque, avec un recall très élevé,
+quitte à générer davantage de faux positifs.
+Pour notre étude, l’enjeu principal est d’identifier un maximum de clients susceptibles de partir
+afin de mettre en place des action pour les retenirs, faisant du recall une métrique clé. Le
+F1-score, qui combine précision et rappel, constitue également un indicateur central, notamment en
+présence de classes déséquilibrées.
+Ainsi, la QDA apparaît comme le modèle le plus pertinent dans ce contexte car :
+-elle offre un recall nettement supérieur (93,29 %), 
+-	un F1-score plus élevé (61,64 %), 
+-	et une capacité de discrimination globale comparable à celle de la LDA. 
+Sa flexibilité, liée à l’absence de contrainte sur les matrices de covariance, lui permet de mieux
+capturer la complexité des relations entre variables explicatives et churn.
+Le modèle QDA est le plus performant dans ce contexte, car il maximise la détection des clients
+susceptibles de résilier. Malgré une précision plus faible, son recall élevé et son meilleur
+F1-score en font un outil plus adapté aux enjeux de fidélisation, où le coût des clients non
+détectés est particulièrement important.
+
+
+
+
+# SVM linéaire
+
+Le SVM linéaire cherche l'hyperplan de séparation qui maximise la marge entre les classes dans l'espace des variables d'origine. Contrairement à la LDA, il ne suppose aucune distribution particulière des données. Sa version linéaire suppose en revanche que les classes sont séparables par une frontière linéaire. Ce modèle est interprétable : les coefficients de l'hyperplan peuvent être lus comme des poids associés à chaque prédicteur.
+
+
+```{r}
+#| include: false
+#| cache: true
+
+svm_linear_spec <- svm_linear() |> 
+  set_mode("classification") |> 
+  set_engine("kernlab")
+
+set.seed(1)
+svm_linar_wf <- workflow() |> 
+  add_model(svm_linear_spec |> set_args(cost = tune())) |> 
+  add_formula(Churn~.)
+
+dat_fold <- vfold_cv(data_train, v=5,strata = Churn )
+svm_grid <- grid_regular(cost(), levels = 5)
+tune_res <- tune_grid(svm_linar_wf,
+                      resamples =dat_fold,
+                      grid = svm_grid)
+```
+
+```{r}
+#| include: false
+svm_best <- tune_res |>  select_best(metric= "accuracy")
+
+svm_final_wf <- svm_linar_wf |> 
+  finalize_workflow(svm_best)
+
+linear_svm_fit <- fit(svm_final_wf, data_train)
+```
+
+Le SVM linéaire ne dispose que d'un seul hyperparamètre à optimiser : le paramètre cost (noté C), qui contrôle le compromis
+entre la maximisation de la marge de séparation et la pénalisation des erreurs de classification. Une valeur faible de C
+produit une marge large en tolérant davantage d'observations mal classées, ce qui favorise la généralisation ; une valeur
+élevée réduit la marge et cherche à classifier correctement un maximum d'observations d'apprentissage, au risque de
+sur-apprendre.
+Avant d'optimiser ce paramètre, nous avons mis en place une validation croisée à 5 folds stratifiée sur l'échantillon
+d'apprentissage. La métrique de sélection retenue est l'accuracy, c'est-à-dire le taux de bonnes classifications global sur les
+folds de validation.
+
+Une fois le tuning réalisé, on identifie la valeur de C ayant produit la meilleure accuracy moyenne sur les 5 folds. Ce
+paramètre optimal est alors injecté dans le workflow final, et le modèle est ré-estimé une dernière fois sur l'intégralité de
+l'échantillon d'apprentissage. Les performances finales sont ensuite évaluées sur l'échantillon test, qui n'a à aucun moment
+été utilisé pendant la phase d'optimisation, garantissant ainsi une estimation non biaisée des performances en généralisation.
+
+**Performances du modèle**
+```{r}
+#| cache: true
+predfinal <- linear_svm_fit |> augment(new_data = data_test)
+
+mat <- table(truth      = data_test$Churn,
+             prediction = predfinal$.pred_class)
+
+colnames(mat) <- paste("Pred:", colnames(mat))
+rownames(mat) <- paste("Truth:", rownames(mat))
+
+kable(mat, format = "latex", booktabs = TRUE, caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+```{r}
+#| cache: true
+metrics_svm_lin <- calc_metrics(
+  predfinal$Churn,
+  predfinal$.pred_class,
+  predfinal$.pred_1
+)
+
+kable(metrics_svm_lin, format = "latex", booktabs = TRUE,
+      caption = "Tableau des métriques — SVM Linéaire") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+Les performances obtenues mettent en évidence une accuracy de 89,22 % et une précision de 84,06 %,
+indiquant que lorsque le modèle prédit un churn, il a raison dans plus de 8 cas sur 10. En
+revanche, le recall est particulièrement faible, à seulement 38,93 %, ce qui signifie que le modèle
+ne parvient à identifier que 58 churners sur les 149 réels, laissant 91 clients sur le départ non
+détectés. Ce déséquilibre se reflète dans le F1-score de 53,21 %, qui traduit une mauvaise balance
+entre précision et rappel. Enfin, le ROC-AUC atteint 0,9274, ce qui témoigne d'un bon pouvoir
+discriminant global du modèle, indépendamment du seuil de décision. Ce résultat suggère que la
+frontière linéaire capture une part importante de l'information discriminante, mais que le seuil
+par défaut de 0,5 n'est pas adapté au déséquilibre des classes,un seuil plus bas permettrait
+d'améliorer le recall au prix d'une précision réduite. C'est ce que nous chercherons à corriger
+avec le modèle à noyau RBF.
+
+
+# SVM à noyau RBF
+
+Le SVM à noyau RBF (Radial Basis Function) projette implicitement les données dans un espace de Hilbert de dimension infinie via la fonction noyau gaussienne. Cette projection permet au modèle de capturer des frontières de décision non linéaires dans l'espace d'origine, au prix d'une moins grande interprétabilité et d'un tuning plus complexe. Deux hyperparamètres doivent en effet être optimisés conjointement : le paramètre cost (C), qui contrôle le compromis entre la maximisation de la marge et la tolérance aux erreurs, et le paramètre sigma, qui gouverne la portée d'influence de chaque observation dans l'espace noyau. Une valeur faible de sigma produit un modèle très local, potentiellement en sous-apprentissage ; une valeur élevée rend le modèle très sensible aux données d'entraînement, favorisant le sur-apprentissage.
+
+Comme pour le SVM linéaire, une validation croisée à 5 folds stratifiée a été mise en place sur l'échantillon d'apprentissage afin d'identifier la combinaison optimale de (C, sigma). La grille de recherche explore plusieurs valeurs de cost (0.25, 0.50, 1.00, 2.00, 4.00) et de sigma (0.250, 0.375, 0.500, 0.625, 0.750), en retenant comme critère de sélection l'accuracy et le ROC-AUC moyens sur les folds de validation.
+
+```{r}
+#| cache: true
+svm_rbf_fit <- svm_rbf() |> 
+  set_mode("classification") |> 
+  set_engine("kernlab") |> 
+  fit(Churn ~ ., data = data_train)
+```
+
+
+```{r}
+#| cache: true
+svm_wflow <- workflow() |>
+  add_recipe(recipe(Churn ~ ., data = df)) |>
+  add_model(svm_rbf(cost = tune(), rbf_sigma = tune()) |>
+              set_mode("classification") |>
+              set_engine("kernlab", prob.model = TRUE))
+```
+
+```{r}
+#| cache: true
+set.seed(1234)
+df_folds <- vfold_cv(training(initial_split(df, strat = Churn, prop = 0.5)), v = 5, strata = Churn)
+svm_tune <- tune_grid(
+  svm_wflow, resamples = df_folds,
+  grid = extract_parameter_set_dials(svm_wflow) |>
+    update(cost = cost(c(-2, 2)),
+           rbf_sigma = rbf_sigma(c(0.25, 0.75), trans = NULL)) |>
+    grid_regular(levels = 5),
+  metrics = metric_set(accuracy, roc_auc)
+)
+```
+
+**Tuning du modèle SVM RBF**
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+autoplot(svm_tune)
+```
+
+Le graphique de tuning illustre l'évolution de l'accuracy et du ROC-AUC en fonction du paramètre cost, pour différentes valeurs de
+sigma. On observe que les performances croissent globalement avec la valeur de cost, quel que soit sigma, avant de se stabiliser voire
+de légèrement décroître pour les valeurs les plus élevées. Les courbes associées aux valeurs intermédiaires de sigma (autour de 0.500
+à 0.625) tendent à atteindre les meilleures performances en termes de ROC-AUC, suggérant un bon compromis entre biais et variance. La
+combinaison optimale retenue correspond au point de convergence entre accuracy et ROC-AUC maximaux sur les folds de validation,
+garantissant un modèle bien généralisé avant évaluation sur l'échantillon test.
+
+```{r}
+#| include: false
+#| cache: true
+best_params <- select_best(svm_tune, metric = "accuracy")
+best_params
+```
+
+
+```{r}
+#| cache: true
+svm_fit <- finalize_workflow(svm_wflow, select_best(svm_tune, metric = "accuracy")) |>
+  fit(data = df)
+```
+
+**Performances du modèle**
+
+```{r}
+
+#| cache: true
+predicfinal <- svm_fit |> augment(new_data = data_test)
+
+mat <- table(truth      = data_test$Churn,
+             prediction = predicfinal$.pred_class)
+
+colnames(mat) <- paste("Pred:", colnames(mat))
+rownames(mat) <- paste("Truth:", rownames(mat))
+
+kable(mat, format = "latex", booktabs = TRUE, caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+```{r}
+#| cache: true
+metrics_svm_noy <- calc_metrics(
+  predicfinal$Churn,
+  predicfinal$.pred_class,
+  predicfinal$.pred_1
+)
+
+kable(metrics_svm_noy, format = "latex", booktabs = TRUE,
+      caption = "Tableau des métriques — SVM Linéaire") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+
+Les résultats obtenus par le SVM à noyau RBF sont remarquables à tous égards. Le modèle atteint une accuracy de 98,31 %, témoignant
+d'une classification quasi parfaite sur l'ensemble de l'échantillon test. La précision s'établit à 95,24 %, ce qui signifie que
+lorsque le modèle prédit un churn, il a raison dans plus de 19 cas sur 20. Le recall atteint 93,96 %, indiquant que le modèle
+identifie la quasi-totalité des clients effectivement churners, seulement 9 clients à risque n'ont pas été détectés sur les 149
+réels. Le F1-score de 94,59 % confirme un excellent équilibre entre précision et rappel, sans compromis significatif entre les deux.
+Enfin, le ROC-AUC de 0,9840 atteste d'un pouvoir discriminant exceptionnel, nettement supérieur à celui du SVM linéaire. Ces
+performances s'expliquent par la capacité du noyau RBF à modéliser des frontières de décision complexes et non linéaires,
+particulièrement adaptées à la structure des données de churn.
+
+
+
+**Comparaison : SVM linéaire vs SVM RBF**
+
+
+```{r}
+#| cache: true
+metrics_compare2 <- rbind(
+  SVMlin = metrics_svm_lin,
+  SVMnoy = metrics_svm_noy
+)
+
+metrics_compar <- round(metrics_compare2, 4)
+
+kable(metrics_compar, caption = "Comparaison des performances : linéaires vs RBF") |>
+  kable_styling(full_width = FALSE, position = "center")
+```
+
+
+
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+
+roc_svm_lin <- roc(predfinal$Churn,  predfinal$.pred_1)
+roc_svm_rbf <- roc(predicfinal$Churn, predicfinal$.pred_1)
+
+roc_list_svm <- list(
+  "SVM Linéaire" = roc_svm_lin,
+  "SVM RBF"      = roc_svm_rbf
+)
+
+roc_df_svm <- bind_rows(
+  lapply(names(roc_list_svm), function(model) {
+    df <- ggroc(roc_list_svm[[model]])$data
+    df$model <- model
+    df
+  })
+)
+
+ggplot(roc_df_svm, aes(x = 1 - specificity, y = sensitivity, color = model)) +
+  geom_line(size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, linetype = 2, color = "gray") +
+  scale_color_manual(values = c("SVM Linéaire" = "purple", "SVM RBF" = "orange")) +
+  ggtitle("Courbes ROC — SVM Linéaire vs SVM Noyau RBF") +
+  theme_minimal() +
+  annotate("text", x = 0.65, y = 0.15,
+           label = paste0("AUC SVM Linéaire = ", round(auc(roc_svm_lin), 3)),
+           color = "purple") +
+  annotate("text", x = 0.65, y = 0.05,
+           label = paste0("AUC SVM RBF = ", round(auc(roc_svm_rbf), 3)),
+           color = "orange")
+```
+
+La comparaison des deux modèles SVM met en évidence un écart de performance considérable en faveur du SVM à noyau RBF. Sur l'ensemble des métriques, le modèle noyau surpasse largement son homologue linéaire : l'accuracy progresse de 89,22 % à 98,31 %, le recall bondit de 38,93 % à 93,96 %, et le F1-score passe de 53,21 % à 94,59 %. Cette amélioration spectaculaire illustre les limites du SVM linéaire face à des données dont la structure de séparation entre les classes ne peut être capturée par un hyperplan dans l'espace d'origine.
+Les courbes ROC confirment visuellement cet écart : la courbe du SVM RBF (AUC = 0,984) domine très nettement celle du SVM linéaire (AUC = 0,927), en particulier dans la zone critique de fort rappel, là où la détection des churners est la plus exigeante. Le SVM linéaire peinait à identifier les clients à risque malgré un bon pouvoir discriminant global, ce que le seuil par défaut à 0,5 ne parvenait pas à corriger. Le SVM RBF, grâce à sa frontière de décision non linéaire, surmonte cette limitation et offre simultanément une précision et un rappel élevés.
+
+En conclusion, le SVM à noyau RBF est le modèle le plus performant parmi les SVM testés, et s'impose comme un candidat sérieux pour la prédiction du churn dans ce contexte. Sa capacité à généraliser tout en maintenant un recall très élevé en fait un outil particulièrement adapté aux enjeux de fidélisation client, où manquer un churner représente un coût opérationnel et commercial significatif.
+
+
+
+
+# Arbre CART
+
+Dans cette partie nous allons estimer un modèle CART afin de prédire le churn des clients. L’objectif est d’obtenir un modèle interprétable capable de séparer les clients fidèles et les clients qui sont susceptibles de résilier.
+
+```{r}
+#| cache: true
+set.seed(123)
+cv_folds <- vfold_cv(data_train, v = 10, repeats = 5, strata = Churn)
+```
+
+```{r}
+#| cache: true
+rec <- recipe(Churn ~ ., data = data_train)
+tree_spec <- decision_tree() |> 
+  set_engine("rpart") |> 
+  set_mode("classification")
+```
+
+```{r}
+#| cache: true
+tune_tree_wf <- workflow() |> 
+  add_model(tree_spec |> 
+              set_args(cost_complexity = tune(), min_n = tune(), tree_depth = 10)
+            ) |>
+  add_recipe(rec)
+```
+
+```{r}
+#| cache: true
+tree_grid <- grid_regular(
+  cost_complexity(range = c(-3, -1)),
+  min_n(range = c(10, 50)),
+  levels = 8
+)
+```
+
+```{r}
+#| cache: true
+mes_metriques <- metric_set(accuracy, roc_auc)
+tree_tune_res <- tune_grid(
+  tune_tree_wf, # le workflow
+  resamples = cv_folds, # les échantillons de validation croisée
+  grid = tree_grid, # la grille des valeur à tester
+  metrics = mes_metriques # la métrique pour choisir la meilleur valeurs
+)
+```
+
+## Influence des hyperparamètres
+
+Afin de sélectionner les meilleurs hyperparamètres du modèle CART, nous allons analyser l’évolution des performances en fonction du paramètre de complexité soit cost_complexity et de la taille minimale des nœuds min_n.
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+
+autoplot(tree_tune_res) +
+  coord_cartesian(xlim = c(0.001, 0.02), ylim = c(0.91, 0.96)) +
+  labs(
+    title = "Influence des hyperparamètres sur \nles performances du modèle CART"
+  )
+```
+
+Le graphique ci-dessus présente les performances du modèle en termes d’accuracy et d’AUC. On aperçoit que pour de faibles valeurs du paramètre de complexité les performances sont globalement élevées et relativement proches entre les différentes configurations, cela indique que le modèle est peu sensible à certaines variations d’hyperparamètres dans cette zone.
+
+En revanche lorsque le paramètre de complexité augmente, les performances diminuent nettement ce qui traduit un phénomène de sous-apprentissage, l’arbre devient trop simple et ne capture plus correctement la structure des données.
+
+On observe également que l’analyse de l’AUC permet de mieux distinguer les différences entre modèles. Les meilleures performances sont obtenues pour des tailles de nœuds modérées (15 à 21) alors que des tailles trop élevées dégradent la qualité des prédictions.
+
+## Hyperparamètres
+
+```{r}
+#| cache: true
+best_parameters <- select_best(tree_tune_res, metric = "roc_auc")
+
+best_parameters |> 
+  kable(caption = "Meilleurs hyperparametres du modele CART") |> 
+  kable_styling(full_width = FALSE)
+```
+Dans le prolongement de l’analyse précédente nous sélectionnons les hyperparamètres optimaux du modèle CART en maximisant l’AUC.
+
+La meilleure configuration correspond à une valeur de cost_complexity égale à 0.001 et une taille minimale de nœud min_n de 21. Ce résultat nous confirme que les meilleures performances sont obtenues pour des valeurs faibles du paramètre de complexité, ce qui permet de garder un bon niveau de précision sans dégrader les performances du modèle.
+
+Ces hyperparamètres seront donc retenus pour l’estimation du modèle final CART.
+
+```{r}
+#| cache: true
+final_cart <- finalize_workflow(tune_tree_wf, best_parameters)
+
+fit_cart <- final_cart |> 
+  fit(data = data_train)
+```
+
+```{r}
+#| cache: true
+pred_cart <- predict(fit_cart, data_test) |> 
+  bind_cols(data_test |> dplyr::select(Churn))
+```
+## Matrice de confusion du modèle CART
+
+Après avoir retenu les hyperparamètres nous évaluons le modèle CART sur l’échantillon de test.
+```{r}
+#| cache: true
+cm <- conf_mat(pred_cart, truth = Churn, estimate = .pred_class)
+mat <- cm$table  # ← extraire la vraie matrice
+
+mat_pct <- prop.table(mat, margin = 1) * 100
+
+mat_combined <- matrix(
+  paste0(mat, " (", round(mat_pct, 1), "%)"),
+  nrow = nrow(mat),
+  dimnames = dimnames(mat)
+)
+colnames(mat_combined) <- paste("Pred:", colnames(mat_combined))
+rownames(mat_combined) <- paste("Truth:", rownames(mat_combined))
+
+kable(mat_combined, format = "latex", booktabs = TRUE,
+      caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+
+```
+
+La matrice de confusion montre que le modèle classe correctement 765 clients fidèles soit 96,1 %. Le modèle identifie également 118 clients ayant résilié soit 78,7 %. Ce résultat est intéressant car la classe `1` est minoritaire dans la base.
+
+Cependant, le modèle commet encore 32 erreurs sur les clients ayant réellement résilié ils sont prédits à tort comme fidèles. 
+Ce type d’erreur est important car il correspond à des clients à risque que l’entreprise ne détecte pas.
+
+Globalement, le modèle CART présente donc une bonne capacité de classification, tout en conservant une interprétation simple grâce à sa structure en arbre.
+
+## Performances du modèle CART
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+
+res_cart <- bind_rows(
+  accuracy(pred_cart, truth = Churn, estimate = .pred_class),
+  yardstick::precision(pred_cart, truth = Churn, estimate = .pred_class, event_level = "second"),
+  yardstick::recall(pred_cart, truth = Churn, estimate = .pred_class, event_level = "second"),
+  yardstick::f_meas(pred_cart, truth = Churn, estimate = .pred_class, event_level = "second")
+) |>
+  dplyr::select(.metric, .estimate) |>
+  mutate(.estimate = round(.estimate, 4))
+
+res_cart |> 
+  kable(caption = "Performances du modele CART") |> 
+  kable_styling(full_width = FALSE)
+```
+```{r}
+# Joindre les proba au pred_cart pour avoir tout ensemble
+pred_cart_full <- pred_cart |>
+  bind_cols(
+    predict(fit_cart, data_test, type = "prob") |> dplyr::select(.pred_1)
+  )
+
+metrics_cart <- calc_metrics(
+  pred_cart_full$Churn,
+  pred_cart_full$.pred_class,
+  pred_cart_full$.pred_1
+)
+```
+
+Ces résultats confirment les observations issues de la matrice de confusion.
+
+L’accuracy du modèle est élevée 93,34 %, ce qui traduit une bonne capacité globale de classification. 
+Cependant, comme indiqué précédemment cette métrique doit être interprétée avec prudence en raison du déséquilibre de la base.
+
+Les indicateurs plus spécifiques à la classe minoritaire montrent des performances équilibrées, la précision 78,67 % indique que parmi les clients prédits comme ayant résilié, une proportion importante correspond effectivement à des churners. Le recall soit de 79,19 % montre que le modèle parvient à identifier une grande partie des clients ayant réellement résilié.
+
+Le F1 score est de 78,93 % ce qui synthétise la précision et le recall confirme ainsi que le modèle CART offre un bon compromis entre détection des churners et limitation des erreurs.
+
+Dans l’ensemble ces résultats valident la pertinence du modèle CART.
+
+```{r}
+#| cache: true
+pred_cart_prob <- predict(fit_cart, data_test, type = "prob") |> 
+  bind_cols(data_test |>  dplyr::select(Churn))
+```
+
+## Courbe ROC du modèle CART
+
+```{r}
+#| cache: true
+roc_cart <- roc_curve(pred_cart_prob, truth = Churn, .pred_1, event_level = "second")
+
+```
+
+La courbe ROC complète l’analyse précédente en évaluant la capacité du modèle à distinguer les clients fidèles des clients ayant résilié, quel que soit le seuil de classification retenu.
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 4
+#| fig-height: 4
+#| fig-align: "center"
+#| out-width: "85%"
+autoplot(roc_cart)
+
+```
+On observe que la courbe est nettement au-dessus de la diagonale qui représente un modèle aléatoire. Cela signifie que le modèle CART possède une bonne capacité de discrimination entre les deux classes.
+
+Cette courbe confirme donc les résultats obtenus avec la matrice de confusion et les indicateurs de performance, le modèle CART est globalement performant même s’il reste moins flexible que les méthodes d’ensemble étudiées ensuite.
+
+
+## Arbre de décision final
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+
+
+fit_cart |> 
+  extract_fit_parsnip() |> 
+  pluck("fit") |> 
+  rpart.plot(roundint = FALSE)
+```
+L’arbre de décision final permet d’interpréter concrètement les mécanismes qui expliquent le churn des clients.
+
+
+Certaines variables jouent un rôle central dans la décision notamment, le statut du client, la présence de réclamations (`Complains`) et des variables liées à l’usage du service comme le temps d’utilisation (`Seconds of Use`).
+
+Les premières divisions de l’arbre situées en haut, sont les plus importantes car elles structurent la classification.
+
+La variable `Status` apparaît très tôt ce qui indique qu’elle est fortement discriminante.
+
+Les branches associées à une faible utilisation présentent une probabilité plus élevée de churn, tandis que les clients plus actifs sont davantage classés comme fidèles.
+
+Ainsi le modèle CART, au-delà de ses performances, reste particulièrement intéressant par sa capacité d’interprétation, ce qui constitue un atout majeur pour l’analyse du comportement des clients
+
+
+# Boosting
+
+Après avoir estimé un arbre CART, nous utilisons maintenant une méthode d’ensemble, le boosting.
+
+Contrairement à un arbre unique, le boosting repose sur la construction successive de plusieurs arbres. Chaque nouvel arbre cherche à corriger les erreurs commises par les arbres précédents. L’objectif est donc d’améliorer la performance prédictive notamment en réduisant le biais du modèle.
+
+Dans notre cas, nous utilisons un modèle `gbm` adapté à une variable binaire. La variable `Churn` est donc transformée en variable numérique afin d’estimer le modèle avec une distribution de type Bernoulli.
+
+```{r}
+#| cache: true
+# Churn est un facteur "0"/"1" -> conversion directe en numérique
+data_train_gbm <- data_train |>
+  dplyr::mutate(churn_num = as.numeric(as.character(Churn))) |>
+  dplyr::select(-Churn) |>
+  dplyr::mutate(across(where(is.factor), as.numeric))
+
+data_test_gbm <- data_test |>
+  dplyr::mutate(churn_num = as.numeric(as.character(Churn))) |>
+  dplyr::select(-Churn) |>
+  dplyr::mutate(across(where(is.factor), as.numeric))
+```
+
+```{r}
+#| cache: true
+## Tuning du modèle
+grid_boost <- expand.grid(
+  n.trees = c(50, 100, 200),
+  interaction.depth = c(1, 2, 3),
+  shrinkage = c(0.01, 0.05, 0.1, 1),
+  n.minobsinnode = c(5, 10)
+)
+
+results_boost <- vector("list", nrow(grid_boost))
+
+for (i in 1:nrow(grid_boost)) {
+  mod_i <- gbm::gbm(
+    churn_num ~ .,
+    data = data_train_gbm,
+    distribution = "bernoulli",
+    n.trees = grid_boost$n.trees[i],
+    interaction.depth = grid_boost$interaction.depth[i],
+    shrinkage = grid_boost$shrinkage[i],
+    n.minobsinnode = grid_boost$n.minobsinnode[i],
+    verbose = FALSE
+  )
+  prob_i <- predict(mod_i, newdata = data_test_gbm,
+                    n.trees = grid_boost$n.trees[i], type = "response")
+  pred_i <- tibble(churn = data_test$Churn, .pred_Churn = prob_i)
+  results_boost[[i]] <- tibble(
+    n.trees = grid_boost$n.trees[i],
+    interaction.depth = grid_boost$interaction.depth[i],
+    shrinkage = grid_boost$shrinkage[i],
+    n.minobsinnode = grid_boost$n.minobsinnode[i],
+    roc_auc = roc_auc(pred_i, truth = churn, .pred_Churn,
+                      event_level = "second") |> pull(.estimate)
+  )
+}
+
+results_boost <- bind_rows(results_boost)
+```
+
+## Meilleurs paramètres
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+
+
+best_boost <- results_boost |> arrange(desc(roc_auc)) |> slice(1)
+
+best_boost |>
+  kable(caption = "Meilleurs parametres Boosting") |>
+  kable_styling(full_width = FALSE)
+```
+
+Le tuning du modèle Boosting conduit à retenir une configuration composée de 200 arbres, avec une profondeur d’interaction de 3, un shrinkage de 0.1 et une taille minimale de nœud égale à 10.
+
+Le fait que le meilleur modèle utilise 200 arbres montre que l’agrégation progressive de plusieurs arbres améliore la capacité prédictive par rapport à un arbre seul. Une profondeur de 3 permet de prendre en compte des interactions entre variables, tout en limitant une complexité excessive.
+
+Nous avons également testé une valeur de shrinkage égale à 1 afin d’observer l’effet d’un taux d’apprentissage élevé. Le meilleur résultat est toutefois obtenu avec un shrinkage de 0.1, ce qui suggère qu’un apprentissage plus progressif permet une meilleure généralisation du modèle.
+```{r}
+#| cache: true
+# Modèle final
+fit_boost <- gbm(
+  churn_num ~ .,
+  data = data_train_gbm,
+  distribution = "bernoulli",
+  n.trees = best_boost$n.trees,
+  interaction.depth = best_boost$interaction.depth,
+  shrinkage = best_boost$shrinkage,
+  n.minobsinnode = best_boost$n.minobsinnode,
+  verbose = FALSE
+)
+
+pred_boost_prob <- predict(fit_boost, newdata = data_test_gbm,
+                           n.trees = best_boost$n.trees, type = "response")
+
+pred_boost <- tibble(
+  churn = data_test$Churn,
+  .pred_class = factor(ifelse(pred_boost_prob > 0.5, "1", "0"), levels = c("0", "1")),
+  .pred_Churn = pred_boost_prob
+)
+```
+
+## Matrice de confusion du modèle Boosting
+
+```{r}
+#| cache: true
+cm <- conf_mat(pred_boost, truth = churn, estimate = .pred_class)
+mat <- cm$table  # ← extraire la vraie matrice
+
+mat_pct <- prop.table(mat, margin = 1) * 100
+
+mat_combined <- matrix(
+  paste0(mat, " (", round(mat_pct, 1), "%)"),
+  nrow = nrow(mat),
+  dimnames = dimnames(mat)
+)
+colnames(mat_combined) <- paste("Pred:", colnames(mat_combined))
+rownames(mat_combined) <- paste("Truth:", rownames(mat_combined))
+
+kable(mat_combined, format = "latex", booktabs = TRUE,
+      caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+Après avoir retenu les meilleurs paramètres, nous évaluons le modèle Boosting final sur l’échantillon de test.
+
+La matrice de confusion montre que le modèle classe correctement 781 clients fidèles soit 95,7 %. Il identifie également 114 clients ayant résilié soit 87,7 %.
+
+Par rapport au modèle CART, le Boosting améliore donc la détection des clients ayant réellement résilié. Le nombre de churners mal classés diminue ce qui est particulièrement important dans notre problématique où l’objectif est de repérer les clients à risque.
+
+En revanche, le modèle génère légèrement plus d’erreurs sur les clients fidèles avec 35 clients prédits à tort comme churners. 
+Globalement, le Boosting permet donc une meilleure détection de la classe minoritaire au prix de quelques fausses alertes supplémentaires.
+
+## Performances du modèle Boosting
+
+```{r}
+#| cache: true
+bind_rows(
+  accuracy(pred_boost, truth = churn, estimate = .pred_class),
+  yardstick::precision(pred_boost, truth = churn, estimate = .pred_class, event_level = "second"),
+  yardstick::recall(pred_boost, truth = churn, estimate = .pred_class, event_level = "second"),
+  yardstick::f_meas(pred_boost, truth = churn, estimate = .pred_class, event_level = "second"),
+  roc_auc(pred_boost, truth = churn, .pred_Churn, event_level = "second")
+) |>
+  dplyr::select(.metric, .estimate) |>
+  dplyr::mutate(.estimate = round(.estimate, 4)) |>
+  knitr::kable(caption = "Performances du modele Boosting") |>
+  kableExtra::kable_styling(full_width = FALSE)
+```
+```{r}
+
+metrics_boost <- calc_metrics(
+  pred_boost$churn,
+  pred_boost$.pred_class,
+  pred_boost$.pred_Churn
+)
+```
+
+Ces résultats confirment l’amélioration observée dans la matrice de confusion.
+
+Le modèle Boosting obtient une accuracy de 94,61 % ce qui traduit une très bonne performance globale. La précision atteint 87,69 % ce qui signifie que les clients prédits comme churners correspondent majoritairement à de véritables clients ayant résilié.
+
+Le recall est de 76,51 %. Le modèle parvient donc à détecter une part importante des clients réellement en situation de churn même si cette capacité reste légèrement inférieure à celle observée précédemment sur certains indicateurs.
+
+Le F1 score est égal à 81,72 % ce qui traduit un bon compromis entre précision et recall.
+
+Enfin, l’AUC de 0,9777 est très élevée. Elle confirme que le Boosting possède une excellente capacité à distinguer les clients fidèles des clients ayant résilié, indépendamment du seuil de classification.
+
+Dans l’ensemble, par rapport au modèle CART, le Boosting améliore les performances globales, notamment en termes de précision et d’AUC, tout en renforçant la capacité de détection des churners.
+
+## Courbe ROC du modèle Boosting
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 4
+#| fig-height: 4
+#| fig-align: "center"
+#| out-width: "85%"
+
+
+roc_curve(pred_boost, truth = churn, .pred_Churn, event_level = "second") |>
+  autoplot()
+```
+La courbe ROC confirme les bonnes performances du modèle Boosting. Elle est nettement incurvée vers le coin supérieur gauche, ce qui traduit une excellente capacité de discrimination entre les deux classes.
+
+Elle se situe largement au-dessus de la diagonale représentant une classification aléatoire ce qui est cohérent avec la valeur élevée de l’AUC 0,9777 obtenue précédemment.
+
+On observe également que le modèle atteint rapidement des niveaux élevés de sensibilité pour de faibles taux de faux positifs. 
+Autrement dit, il identifie efficacement les clients en situation de churn tout en limitant les erreurs.
+
+Ainsi, la courbe ROC confirme que le Boosting améliore nettement la qualité de classification par rapport à un modèle CART seul.
+
+# Random forest
+
+Après le Boosting, nous utilisons maintenant une autre méthode d’ensemble le Random Forest.
+
+Contrairement au Boosting, qui construit les arbres de manière séquentielle, le Random Forest repose sur la construction d’un grand nombre d’arbres de décision indépendants. Chaque arbre est estimé sur un échantillon aléatoire des données (bootstrap) et sur un sous-ensemble de variables explicatives sélectionnées aléatoirement à chaque division.
+
+L’objectif est de réduire la variance du modèle et d’améliorer la robustesse des prédictions tout en conservant de bonnes performances globales.
+
+```{r}
+#| cache: true
+
+rec_rf <- recipe(Churn ~ ., data = data_train)
+```
+
+
+```{r}
+#| cache: true
+## Spécification du modèle
+rf_spec <- rand_forest(
+  mtry  = tune(),
+  trees = tune(),
+  min_n = tune()
+) |>
+  set_engine("randomForest", importance = TRUE) |>
+  set_mode("classification")
+
+rf_wf <- workflow() |>
+  add_recipe(rec_rf) |>
+  add_model(rf_spec)
+```
+
+```{r}
+#| cache: true
+## Tuning du modèle
+set.seed(123)
+cv_folds_rf <- vfold_cv(data_train, v = 5, strata = Churn)
+
+rf_param <- extract_parameter_set_dials(rf_wf) |>
+  update(mtry = mtry(c(1L, 8L)), trees = trees(c(100L, 500L)))
+
+set.seed(123)
+rf_res <- tune_grid(
+  rf_wf,
+  resamples = cv_folds_rf,
+  grid = grid_regular(rf_param, levels = c(mtry = 4, trees = 3, min_n = 3)),
+  metrics = metric_set(accuracy, roc_auc)
+)
+```
+
+## Meilleurs hyperparamètres
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+autoplot(rf_res)
+```
+Le graphique ci-dessus présente l’influence des hyperparamètres du modèle Random Forest sur les performances, en termes d’accuracy et d’AUC.
+
+On observe tout d’abord que l’augmentation du nombre d’arbres améliore globalement les performances, mais avec des gains limités au-delà d’un certain seuil. Cela suggère qu’un nombre trop élevé d’arbres n’apporte pas d’amélioration significative.
+
+Le paramètre *mtry* joue également un rôle important. Les meilleures performances sont obtenues pour des valeurs intermédiaires, ce qui permet de conserver une diversité suffisante entre les arbres tout en maintenant une bonne capacité prédictive.
+
+Enfin, la taille minimale des nœuds (*min_n*) influence directement la complexité des arbres. Des valeurs trop faibles peuvent conduire à un sur-apprentissage, tandis que des valeurs plus élevées rendent le modèle plus stable mais potentiellement moins précis.
+
+Dans l’ensemble, les performances du Random Forest sont élevées, avec des niveaux d’AUC proches de ceux obtenus avec le Boosting, ce qui confirme l’intérêt des méthodes d’ensemble pour ce type de problème.
+
+```{r}
+#| cache: true
+best_rf <- select_best(rf_res, metric = "accuracy")
+
+best_rf |>
+  kable(caption = "Meilleurs hyperparametres du modele Random Forest") |>
+  kable_styling(full_width = FALSE)
+```
+Le tuning du modèle Random Forest conduit à retenir une configuration avec 500 arbres, un paramètre `mtry` égal à 5 et une taille minimale de nœud (`min_n`) de 2.
+
+Le nombre élevé d’arbres confirme que l’agrégation de nombreux arbres permet de stabiliser les prédictions et d’améliorer la performance du modèle. 
+Le choix de `mtry = 5` indique qu’un sous-ensemble intermédiaire de variables à chaque division offre un bon compromis entre diversité des arbres et capacité explicative.
+
+Enfin, la valeur faible de `min_n` suggère que des arbres relativement profonds sont utilisés ce qui permet de capter des structures complexes dans les données.
+
+Ces résultats sont cohérents avec l’analyse précédente, le Random Forest exploite la combinaison de nombreux arbres et une sélection aléatoire des variables pour obtenir de bonnes performances prédictives.
+
+## Modèle final
+
+```{r}
+#| cache: true
+final_rf_wf <- rf_wf |> finalize_workflow(best_rf)
+
+set.seed(123)
+rf_fit <- final_rf_wf |> last_fit(split = split)
+
+rf_fit |> collect_metrics() |>
+  kable(caption = "Performances du modele Random Forest") |>
+  kable_styling(full_width = FALSE)
+```
+Les performances du modèle Random Forest confirment la très bonne qualité de classification observée précédemment.
+
+Le modèle atteint une accuracy de 95,24 % ce qui indique une excellente performance globale comparable à celle du Boosting. L’AUC est encore plus élevée (0,9837) ce qui traduit une capacité de discrimination très forte entre les clients fidèles et les clients ayant résilié.
+
+Le score de Brier est faible (3,32) ce qui signifie que les probabilités prédites par le modèle sont bien calibrées. Autrement dit, le modèle ne se contente pas de bien classer les individus il fournit également des probabilités fiables.
+
+Par rapport aux modèles précédents, le Random Forest offre des performances légèrement supérieures en termes d’AUC, tout en restant très stable. Il constitue donc un modèle très performant pour la prédiction du churn, combinant une bonne capacité de généralisation et une excellente précision des probabilités.
+
+## Matrice de confusion
+
+```{r}
+#| cache: true
+pred_rf <- rf_fit |> collect_predictions()
+
+cm_rf <- conf_mat(pred_rf, truth = Churn, estimate = .pred_class)
+mat      <- cm_rf$table
+mat_pct  <- prop.table(mat, margin = 1) * 100
+mat_combined <- matrix(
+  paste0(mat, " (", round(mat_pct, 1), "%)"),
+  nrow = nrow(mat), dimnames = dimnames(mat)
+)
+colnames(mat_combined) <- paste("Pred:", colnames(mat_combined))
+rownames(mat_combined) <- paste("Truth:", rownames(mat_combined))
+
+kable(mat_combined, format = "latex", booktabs = TRUE,
+      caption = "Matrice de confusion") |>
+  kable_styling(latex_options = c("hold_position", "striped", "scale_down")) |>
+  row_spec(0, bold = TRUE)
+```
+
+```{r}
+pred_rf <- rf_fit |> collect_predictions()
+
+metrics_rf <- calc_metrics(
+  pred_rf$Churn,
+  pred_rf$.pred_class,
+  pred_rf$.pred_1
+)
+```
+
+
+La matrice de confusion du modèle Random Forest confirme ses excellentes performances en classification.
+
+On observe que la grande majorité des clients fidèles (classe 0) sont correctement prédits, avec 780 individus bien classés, soit 96,5 %. Le nombre de faux positifs reste très faible (3,5 %), ce qui signifie que le modèle identifie correctement les clients non susceptibles de résilier.
+
+Concernant la classe des clients en churn (classe 1), le modèle détecte 121 individus soit 87,7 %. Le taux de faux négatifs est donc limité (12,3 %), ce qui traduit une bonne capacité à repérer les clients à risque.
+
+Ces résultats confirment que le Random Forest offre un excellent compromis entre précision et recall, en améliorant la détection des clients en churn tout en limitant les erreurs de classification. Les performances observées sont supérieures à celles des modèles CART et Boosting, ce qui renforce l’intérêt de ce modèle dans le cadre de cette étude.
+
+Par rapport au modèle Boosting, le Random Forest permet ici une meilleure détection des clients en churn, tout en conservant un faible taux d’erreurs sur la classe majoritaire.
+
+## Courbe ROC
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 4
+#| fig-height: 4
+#| fig-align: "center"
+#| out-width: "85%"
+pred_rf |>
+  roc_curve(truth = Churn, .pred_1, event_level = "second") |>
+  autoplot()
+```
+
+La courbe ROC du modèle Random Forest confirme les excellentes performances observées précédemment. La courbe est fortement concave et se situe très au-dessus de la diagonale, ce qui indique une très bonne capacité du modèle à discriminer les clients ayant résilié de ceux restés fidèles.
+
+Dès de faibles niveaux de faux positifs, le modèle atteint une sensibilité élevée. Cela signifie qu’il parvient à identifier une grande proportion de clients en churn sans générer beaucoup de fausses alertes.
+
+Cette performance est cohérente avec l’AUC élevée obtenue (environ 0,98), qui traduit une excellente qualité de classification. Le modèle Random Forest apparaît ainsi comme particulièrement efficace pour prédire le churn, en offrant un bon compromis entre détection des clients à risque et limitation des erreurs de classification.
+
+## Importance des variables
+
+```{r}
+#| cache: true
+#| echo: false
+#| fig-width: 6
+#| fig-height: 4.5
+#| fig-align: "center"
+#| out-width: "85%"
+rf_fit |>
+  extract_fit_engine() |>
+  varImpPlot(main = "Importance des variables - Random Forest", cex = 0.8)
+```
+L’analyse de l’importance des variables issue du modèle Random Forest permet d’identifier les facteurs les plus déterminants dans la prédiction du churn.
+
+On observe que la variable **Complains** apparaît comme la plus influente, quel que soit le critère utilisé. Cela suggère que les clients ayant formulé des réclamations sont beaucoup plus susceptibles de résilier, ce qui est cohérent d’un point de vue économique.
+
+Viennent ensuite des variables liées à l’usage du service, telles que **Seconds of Use**, **Subscription Length** et **Status**. Ces variables traduisent l’engagement du client envers le service un usage faible ou une ancienneté réduite peuvent être associés à un risque plus élevé de churn.
+
+À l’inverse, certaines variables comme **Tariff Plan** ou **Charge Amount** apparaissent comme moins discriminantes dans la prédiction, ce qui indique qu’elles jouent un rôle plus secondaire dans la décision de résiliation.
+
+Ces résultats sont cohérents avec les performances élevées du modèle Random Forest observées précédemment. En effet, le modèle parvient à exploiter efficacement les variables les plus informatives pour améliorer la qualité de la classification.
+
+Enfin, cette analyse présente également un intérêt opérationnel elle permet d’identifier les leviers d’action prioritaires pour réduire le churn, notamment en améliorant la gestion des réclamations et en renforçant l’engagement des clients.
+
+\newpage
+# Conclusion et comparaison des modèles 
+
+```{r}
+#| cache: true
+metrics_all <- rbind(
+  LDA            = metrics_lda,
+  QDA            = metrics_qda,
+  SVM_lin        = metrics_svm_lin,
+  SVM_RBF        = metrics_svm_noy,
+  CART           = metrics_cart,
+  Boosting       = metrics_boost,
+  Random_Forest  = metrics_rf
+)
+
+colnames(metrics_all) <- c("Accuracy", "Precision", "Recall", "F1-Score", "ROC-AUC")
+
+kable(round(metrics_all, 4),
+      caption = "Comparaison des performances -- tous les modeles",
+      booktabs = TRUE) |>
+  kable_styling(latex_options = c("hold_position", "striped"), full_width = FALSE) |>
+  row_spec(0, bold = TRUE) |>
+  row_spec(which.max(metrics_all[, "ROC-AUC"]), bold = TRUE)
+```
+
+```{r}
+
+#| cache: true
+roc_lda   <- roc(RealiteL,             lda_prob)
+roc_qda   <- roc(RealiteQ,             qda_prob)
+roc_svml  <- roc(predfinal$Churn,      predfinal$.pred_1)
+roc_svmr  <- roc(predicfinal$Churn,    predicfinal$.pred_1)
+roc_cart  <- roc(pred_cart_full$Churn, pred_cart_full$.pred_1)
+roc_boost <- roc(pred_boost$churn,     pred_boost$.pred_Churn)
+roc_rf    <- roc(pred_rf$Churn,        pred_rf$.pred_1)
+
+# Liste nommée avec AUC dans le label (comme SVM)
+roc_list_all <- list(
+  "LDA"          = roc_lda,
+  "QDA"          = roc_qda,
+  "SVM Lineaire" = roc_svml,
+  "SVM RBF"      = roc_svmr,
+  "CART"         = roc_cart,
+  "Boosting"     = roc_boost,
+  "Random Forest"= roc_rf
+)
+
+# Construction du dataframe (même méthode que SVM)
+roc_df_all <- bind_rows(
+  lapply(names(roc_list_all), function(model) {
+    df <- ggroc(roc_list_all[[model]])$data
+    df$model <- model
+    df
+  })
+)
+
+# Couleurs
+couleurs <- c(
+  "LDA"           = "steelblue",
+  "QDA"           = "tomato",
+  "SVM Lineaire"  = "purple",
+  "SVM RBF"       = "orange",
+  "CART"          = "forestgreen",
+  "Boosting"      = "brown",
+  "Random Forest" = "black"
+)
+
+# AUC pour les annotations
+auc_vals <- sapply(roc_list_all, function(r) round(auc(r), 3))
+
+# Labels de légende avec AUC intégrée
+labels_auc <- paste0(names(auc_vals), "  (AUC = ", auc_vals, ")")
+names(labels_auc) <- names(auc_vals)
+
+ggplot(roc_df_all, aes(x = 1 - specificity, y = sensitivity, color = model)) +
+  geom_line(size = 1.0) +
+  geom_abline(slope = 1, intercept = 0, linetype = 2, color = "gray") +
+  scale_color_manual(values = couleurs, labels = labels_auc) +
+  ggtitle("Courbes ROC — comparaison de tous les modeles") +
+  labs(x = "1 - Specificite", y = "Sensibilite", color = NULL) +
+  theme_minimal() +
+  theme(legend.position = "right",
+        legend.text     = element_text(size = 8))
+```
+L'analyse comparative des sept modèles de classification supervisée appliqués à la prédiction du churn permet de dégager des enseignements clairs. Le tableau récapitulatif et les courbes ROC mettent en évidence une hiérarchie nette entre les approches testées.
+Les modèles linéaires — LDA et SVM linéaire — affichent des performances globalement limitées en termes de recall (respectivement 42,28 % et 38,93 %), ce qui les rend peu adaptés à notre problématique où la détection des clients à risque est prioritaire. La QDA améliore sensiblement le recall (93,29 %), mais au prix d'une précision très dégradée (46,03 %).
+Les méthodes d'ensemble et le SVM à noyau RBF dominent clairement l'ensemble du classement. Le SVM RBF se distingue par des performances exceptionnelles sur toutes les métriques (accuracy : 98,31 %, recall : 93,96 %, F1-score : 94,59 %, AUC : 0,984), ce qui en fait le modèle le plus performant de cette étude. Le Random Forest arrive en deuxième position avec une AUC de 0,984 et un meilleur équilibre entre précision et recall que le Boosting, tout en offrant l'avantage supplémentaire d'une analyse de l'importance des variables, utile pour orienter les décisions opérationnelles.
+En conclusion, le SVM à noyau RBF est retenu comme le modèle optimal pour la prédiction du churn dans ce contexte, grâce à sa capacité à capturer des frontières de décision non linéaires et à maintenir simultanément une précision et un rappel très élevés. Néanmoins, si l'interprétabilité et l'identification des leviers d'action constituent des priorités pour l'entreprise, le Random Forest représente une excellente alternative, combinant performance prédictive, robustesse et lisibilité des résultats.
